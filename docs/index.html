@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mai Frame Craft (browser version)</title>
+<style>
+  :root {
+    --bg: #0e0f12; --panel: #16181d; --well: #0b0c0f; --line: #2a2d35;
+    --text: #f1f4f8; --muted: #98a2b3; --teal: #5fd4c4; --violet: #b49cff; --orange: #f2b366; --blue: #7fb2ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 18px 60px; }
+  .eyebrow { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); margin: 0 0 4px; }
+  h1 { font-size: 30px; letter-spacing: .12em; margin: 0; font-weight: 800; }
+  .safe { color: var(--teal); font-size: 13px; font-weight: 600; margin: 4px 0 18px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+  .drop { display: block; border: 2px dashed var(--blue); border-radius: 12px; padding: 26px; text-align: center;
+          cursor: pointer; font-weight: 700; font-size: 17px; background: var(--well); }
+  .drop.over { border-color: var(--teal); }
+  .drop input { display: none; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  button { font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--line);
+           border-radius: 9px; padding: 8px 14px; cursor: pointer; }
+  button.on { border-color: var(--violet); background: #221c33; }
+  button.main { width: 100%; padding: 12px; font-weight: 700; background: #12302c; border-color: var(--teal); }
+  button:disabled { opacity: .45; cursor: default; }
+  .files { background: var(--well); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+  .bar { height: 8px; background: var(--well); border-radius: 6px; overflow: hidden; margin: 10px 0; }
+  .bar > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--violet), var(--teal)); transition: width .2s; }
+  .big { font-size: 19px; font-weight: 700; margin: 2px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+  .tile { background: var(--well); border: 2px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; }
+  .tile.picked { border-color: var(--teal); }
+  .tile.extra { opacity: .8; }
+  .tile img { width: 100%; display: block; }
+  .tile .info { padding: 8px 10px; font-size: 12px; color: var(--muted); }
+  .tile .info b { color: var(--text); }
+  .ok { color: var(--teal); } .warn { color: var(--orange); }
+  #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.92); display: none; align-items: center; justify-content: center; z-index: 9; }
+  #viewer img { max-width: 94vw; max-height: 86vh; }
+  #viewer .cap { position: absolute; bottom: 14px; left: 0; right: 0; text-align: center; color: var(--muted); font-size: 13px; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 12px; text-align: center; }
+  a { color: var(--blue); }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Still image extractor · browser version</p>
+  <h1>MAI·FRAME·CRAFT</h1>
+  <p class="safe">Runs in your browser. Your videos are never uploaded.</p>
+
+  <section class="panel">
+    <label class="drop" id="drop">🎞️ Pick videos
+      <input type="file" id="pick" accept="video/*" multiple>
+    </label>
+    <p class="muted">MOV · MP4 · WEBM. Pick several, or drag them here. Short phone clips work best.</p>
+    <div class="files" id="files">No videos chosen yet.</div>
+    <div class="row">
+      <span class="muted">Goal:</span>
+      <button id="g20">20 photos</button>
+      <button id="gmore" class="on">More photos</button>
+    </div>
+    <p class="muted" id="goalText"></p>
+    <button class="main" id="start" disabled>⚡ Find the clearest frames</button>
+  </section>
+
+  <section class="panel">
+    <p class="eyebrow">Progress</p>
+    <div class="bar"><div id="bar"></div></div>
+    <p class="muted" id="status">Ready when you are. Pick one or more videos to begin.</p>
+    <button id="stop" disabled>Stop analysis</button>
+  </section>
+
+  <div id="reports"></div>
+
+  <footer>
+    Browser version of <a href="https://github.com/tiaressura/mai-frame-craft">Mai Frame Craft</a>.
+    It checks fewer frames than the Windows app (up to 600 per video), so it is a little less thorough.
+  </footer>
+</main>
+
+<div id="viewer"><img alt=""><div class="cap"></div></div>
+<video id="vid" muted playsinline preload="auto" style="display:none"></video>
+
+<script>
+"use strict";
+// Same rules as the Windows app (conjure_photos.py), measured in seconds instead of frame numbers.
+const TOP_BEST = 20, MIN_FRAMES = 3, MIN_GAP = 0.5, LONG_VIDEO = 180, TARGET_PER_MIN = 5;
+const FOCUS_LEVELS = [0.75, 0.80, 0.85, 0.90, 0.95, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0];
+const MIN_BRIGHTNESS = 20, SCORE_WIDTH = 960, CENTER_KEEP = 0.60, MIN_SATURATION = 15;
+const OVER_LEVEL = 240, OVER_FRACTION = 0.95, SMEAR_ABS = 0.10, SMEAR_REL = 0.60;
+const MAX_SAMPLES = 600, SAMPLES_PER_SEC = 6, THUMB_W = 360;
+
+const $ = id => document.getElementById(id);
+const vid = $("vid");
+let files = [], goal = "more", stopping = false, running = false;
+
+function setGoal(g) {
+  goal = g;
+  $("g20").classList.toggle("on", g === "top20");
+  $("gmore").classList.toggle("on", g === "more");
+  $("goalText").textContent = g === "top20"
+    ? "The 20 best frames, spread across the whole video."
+    : "Every frame that passes the quality checks, one per moment.";
+}
+$("g20").onclick = () => setGoal("top20");
+$("gmore").onclick = () => setGoal("more");
+setGoal("more");
+
+function setFiles(list) {
+  files = [...list].filter(f => f.type.startsWith("video/") || /\.(mov|mp4|m4v|webm|mkv)$/i.test(f.name));
+  $("files").textContent = files.length ? files.map(f => f.name).join(" · ") : "No videos chosen yet.";
+  $("start").disabled = !files.length || running;
+}
+$("pick").onchange = e => setFiles(e.target.files);
+const drop = $("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); setFiles(e.dataTransfer.files); };
+
+function progress(f, msg) { $("bar").style.width = (100 * f).toFixed(1) + "%"; $("status").textContent = msg; }
+
+function waitEvent(el, name) {
+  return new Promise((res, rej) => {
+    const ok = () => { clean(); res(); }, bad = () => { clean(); rej(new Error("read")); };
+    const clean = () => { el.removeEventListener(name, ok); el.removeEventListener("error", bad); };
+    el.addEventListener(name, ok, { once: true }); el.addEventListener("error", bad, { once: true });
+  });
+}
+async function seek(t) { vid.currentTime = t; await waitEvent(vid, "seeked"); }
+
+// ---- measurements (centre-weighted Tenengrad, like the Windows app) ----
+const scoreCanvas = document.createElement("canvas");
+const sctx = scoreCanvas.getContext("2d", { willReadFrequently: true });
+
+function frameMetrics() {
+  const vw = vid.videoWidth, vh = vid.videoHeight;
+  const w = Math.min(SCORE_WIDTH, vw), h = Math.max(1, Math.round(vh * w / vw));
+  const m = (1 - CENTER_KEEP) / 2;
+  const x0 = Math.floor(w * m), y0 = Math.floor(h * m);
+  const cw = Math.floor(w * (1 - m)) - x0, ch = Math.floor(h * (1 - m)) - y0;
+  scoreCanvas.width = cw; scoreCanvas.height = ch;
+  // draw only the centre crop of the scaled frame
+  sctx.drawImage(vid, x0 * vw / w, y0 * vh / h, cw * vw / w, ch * vh / h, 0, 0, cw, ch);
+  const px = sctx.getImageData(0, 0, cw, ch).data;
+  const n = cw * ch, gray = new Float32Array(n);
+  let sumG = 0, sumS = 0, over = 0;
+  for (let i = 0, p = 0; i < n; i++, p += 4) {
+    const r = px[p], g = px[p + 1], b = px[p + 2];
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    gray[i] = y; sumG += y; if (y > OVER_LEVEL) over++;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    sumS += mx ? 255 * (mx - mn) / mx : 0;
+  }
+  const mags = new Float32Array((cw - 2) * (ch - 2));
+  let e = 0, dx = 0, dy = 0, d1 = 0, d2 = 0, lapS = 0, lapS2 = 0, k = 0;
+  for (let y = 1; y < ch - 1; y++) {
+    for (let x = 1; x < cw - 1; x++) {
+      const i = y * cw + x;
+      const a = gray[i - cw - 1], b = gray[i - cw], c = gray[i - cw + 1];
+      const d = gray[i - 1], f = gray[i + 1];
+      const g = gray[i + cw - 1], hh = gray[i + cw], j = gray[i + cw + 1];
+      const gx = (c + 2 * f + j) - (a + 2 * d + g);
+      const gy = (g + 2 * hh + j) - (a + 2 * b + c);
+      const en = gx * gx + gy * gy;
+      e += en; dx += gx * gx; dy += gy * gy;
+      const q1 = (gx + gy) * 0.70710678, q2 = (gx - gy) * 0.70710678;
+      d1 += q1 * q1; d2 += q2 * q2;
+      const lap = b + d + f + hh - 4 * gray[i];
+      lapS += lap; lapS2 += lap * lap;
+      mags[k++] = Math.sqrt(en);
+    }
+  }
+  const cnt = k || 1;
+  const dirs = [dx / cnt, d1 / cnt, dy / cnt, d2 / cnt], dmax = Math.max(...dirs), dmin = Math.min(...dirs);
+  mags.sort();
+  const lapMean = lapS / cnt;
+  return {
+    lap: lapS2 / cnt - lapMean * lapMean,
+    aniso: dmax > 0 ? dmin / dmax : 1,
+    smear_dir: ["horizontal", "diagonal", "vertical", "diagonal"][dirs.indexOf(dmin)],
+    clarity: Math.sqrt(e / cnt),
+    precision: mags[Math.floor(0.9 * (mags.length - 1))] || 0,
+    brightness: sumG / n, saturation: sumS / n, over: over / n,
+  };
+}
+
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y), r = (s.length - 1) * p / 100, lo = Math.floor(r);
+  return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (r - lo); };
+
+function judge(every) {
+  const medRatio = median(every.map(t => t.m.aniso)), medLap = median(every.map(t => t.m.lap));
+  const crisp = pct(every.map(t => t.m.precision), 90) || 1;
+  let smeared = 0;
+  for (const { m } of every) {
+    const streaky = m.aniso < SMEAR_ABS || m.aniso < SMEAR_REL * medRatio;
+    m.smear = streaky && m.lap < medLap; if (m.smear) smeared++;
+    m.prec_ratio = m.precision / crisp;
+    m.focus_ok = m.prec_ratio >= FOCUS_LEVELS[0];
+  }
+  return smeared;
+}
+const passes = (m, keep) => !m.smear && m.prec_ratio >= keep && m.saturation >= MIN_SATURATION
+  && m.over <= OVER_FRACTION && m.brightness >= MIN_BRIGHTNESS;
+function spaced(cands, gap) {
+  const chosen = [];
+  for (const it of [...cands].sort((a, b) => b.m.clarity - a.m.clarity))
+    if (chosen.every(c => Math.abs(it.t - c.t) >= gap)) chosen.push(it);
+  return chosen;
+}
+const tier = it => [(it.m.smear || !it.m.focus_ok) ? 0 : 1, it.m.clarity];
+const byTier = (a, b) => { const x = tier(a), y = tier(b); return y[0] - x[0] || y[1] - x[1]; };
+function pickSpread(rest, n, dur) {
+  const order = [...rest].sort(byTier); let gap = dur / (n * 2);
+  while (true) {
+    const chosen = [];
+    for (const it of order) { if (chosen.every(c => Math.abs(it.t - c.t) >= gap)) { chosen.push(it); if (chosen.length === n) break; } }
+    if (chosen.length === n || gap < 0.04) return chosen.sort(byTier);
+    gap /= 2;
+  }
+}
+function select(every, dur, goal) {
+  let keep = FOCUS_LEVELS[0];
+  let chosen = spaced(every.filter(t => passes(t.m, keep)), MIN_GAP);
+  if (goal === "top20") {
+    const cands = every.filter(t => passes(t.m, keep));
+    let gap = Math.max(MIN_GAP, dur / (2 * TOP_BEST));
+    while (true) { chosen = spaced(cands, gap); if (chosen.length >= TOP_BEST || gap <= MIN_GAP) break; gap = Math.max(MIN_GAP, gap / 2); }
+    chosen = chosen.slice(0, TOP_BEST);
+  } else if (dur > LONG_VIDEO) {
+    const target = Math.max(MIN_FRAMES, Math.round(TARGET_PER_MIN * dur / 60));
+    for (const k of FOCUS_LEVELS.slice(1)) {
+      if (chosen.length <= target) break;
+      const nxt = spaced(every.filter(t => passes(t.m, k)), MIN_GAP);
+      if (nxt.length < target) break;
+      chosen = nxt; keep = k;
+    }
+  }
+  for (const { m } of every) m.focus_ok = m.prec_ratio >= keep;
+  const nPass = chosen.length;
+  if (nPass < MIN_FRAMES) {
+    const have = new Set(chosen.map(c => c.t));
+    const rest = every.filter(t => !have.has(t.t));
+    if (rest.length) chosen = chosen.concat(pickSpread(rest, MIN_FRAMES - nPass, dur));
+  }
+  const ranked = chosen.slice(0, nPass).sort(byTier).concat(chosen.slice(nPass).sort(byTier));
+  return { ranked, passed: nPass, keep, tuned: keep > FOCUS_LEVELS[0] };
+}
+const to10 = (x, s) => (10 * (1 - Math.exp(-Math.max(0, x) / s))).toFixed(1);
+
+// ---- full-size capture ----
+const fullCanvas = document.createElement("canvas");
+function capture(type, q, w) {
+  const vw = vid.videoWidth, vh = vid.videoHeight, W = w || vw, H = Math.round(vh * W / vw);
+  fullCanvas.width = W; fullCanvas.height = H;
+  fullCanvas.getContext("2d").drawImage(vid, 0, 0, W, H);
+  return new Promise(res => fullCanvas.toBlob(res, type, q));
+}
+
+async function analyze(file, n, total) {
+  const url = URL.createObjectURL(file);
+  vid.src = url;
+  try { await waitEvent(vid, "loadeddata"); }
+  catch { URL.revokeObjectURL(url); throw new Error("This file couldn't be opened in the browser. Try an .mp4, or the Windows app for .mov files."); }
+  const dur = vid.duration;
+  if (!isFinite(dur) || dur <= 0 || !vid.videoWidth) throw new Error("No video frames were found in this file.");
+  const count = Math.max(1, Math.min(MAX_SAMPLES, Math.floor(dur * SAMPLES_PER_SEC)));
+  const step = dur / count, every = [];
+  for (let i = 0; i < count; i++) {
+    if (stopping) throw new Error("stop");
+    await seek(Math.min(dur - 0.001, i * step + step / 2));
+    every.push({ t: vid.currentTime, m: frameMetrics() });
+    if (i % 3 === 0) progress(((n - 1) + 0.85 * (i + 1) / count) / total, `Video ${n} of ${total}: analyzing frame ${i + 1}/${count}…`);
+  }
+  const smeared = judge(every);
+  const best = Math.max(...every.map(t => t.m.clarity));
+  const sel = select(every, dur, goal);
+  const results = [];
+  for (let r = 0; r < sel.ranked.length; r++) {
+    if (stopping) throw new Error("stop");
+    const it = sel.ranked[r];
+    await seek(it.t);
+    const full = await capture("image/jpeg", 0.95);
+    const thumb = await capture("image/jpeg", 0.85, THUMB_W);
+    const ratio = best > 0 ? it.m.clarity / best : 0;
+    results.push({ rank: r + 1, t: it.t, m: it.m, passed: r < sel.passed, full, thumb: URL.createObjectURL(thumb),
+      fullUrl: URL.createObjectURL(full), sharp: ratio >= 0.85 ? "High" : ratio >= 0.6 ? "Medium" : "Fair" });
+    progress(((n - 1) + 0.85 + 0.15 * (r + 1) / sel.ranked.length) / total, `Video ${n} of ${total}: saving frame ${r + 1}/${sel.ranked.length}…`);
+  }
+  URL.revokeObjectURL(url);
+  return { results, info: { dur, analyzed: every.length, smeared, ...sel } };
+}
+
+// ---- report ----
+const base = name => name.replace(/\.[^.]+$/, "");
+const stamp = t => { const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${s.toFixed(2).padStart(5, "0")}`; };
+let viewerList = [], viewerIdx = 0;
+function openViewer(list, i) { viewerList = list; viewerIdx = i; showViewer(); $("viewer").style.display = "flex"; }
+function showViewer() {
+  const r = viewerList[viewerIdx];
+  $("viewer").querySelector("img").src = r.fullUrl;
+  $("viewer").querySelector(".cap").textContent = `#${r.rank} · ${stamp(r.t)} · ← → to browse · Esc or click to close`;
+}
+$("viewer").onclick = () => $("viewer").style.display = "none";
+document.addEventListener("keydown", e => {
+  if ($("viewer").style.display !== "flex") return;
+  if (e.key === "Escape") $("viewer").style.display = "none";
+  if (e.key === "ArrowRight") { viewerIdx = (viewerIdx + 1) % viewerList.length; showViewer(); }
+  if (e.key === "ArrowLeft") { viewerIdx = (viewerIdx - 1 + viewerList.length) % viewerList.length; showViewer(); }
+});
+
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "class" ? e.className = v : k.startsWith("on") ? e[k] = v : e.setAttribute(k, v);
+  for (const k of kids) e.append(k);
+  return e;
+}
+
+function report(file, n, total, { results, info }) {
+  const picked = new Set();
+  const nClear = results.filter(r => r.passed).length;
+  const box = el("section", { class: "panel" });
+  box.append(el("p", { class: "eyebrow" }, `Report ${n} of ${total}`), el("p", { class: "big" }, file.name),
+    el("p", { class: "big ok" }, `✅ ${nClear} clear frame${nClear === 1 ? "" : "s"} found`));
+  if (results.length > nClear) box.append(el("p", { class: "warn muted" },
+    `Only ${nClear} met the full standard, so the best ${results.length} are shown (the extra ones are marked).`));
+  let sub = `${stamp(info.dur)} video · ${info.analyzed} frames checked`;
+  if (info.tuned) sub += ` · long video: focus bar raised to ${Math.round(info.keep * 100)}%`;
+  if (goal === "top20" && info.passed < TOP_BEST) sub += ` · goal was ${TOP_BEST}, only ${info.passed} met the standard`;
+  if (info.smeared) sub += ` · ${info.smeared} frames with motion smear set aside`;
+  box.append(el("p", { class: "muted" }, sub),
+    el("p", { class: "muted" }, "Scores out of 10: Clarity = edge sharpness in the centre · Focus = how crisp the sharpest edges are · Colour = how vivid. The outer 20% of each frame is ignored, because phone cameras focus in the middle. Click a photo to select it, double-click to open it big."));
+  const selLabel = el("span", { class: "muted" });
+  const grid = el("div", { class: "grid" });
+  const tiles = results.map((r, i) => {
+    const t = el("div", { class: "tile" + (r.passed ? "" : " extra") },
+      el("img", { src: r.thumb, alt: `Frame ${r.rank}` }),
+      el("div", { class: "info" },
+        el("b", {}, `#${r.rank} · ${stamp(r.t)}`), r.passed ? "" : " · extra", el("br"),
+        `Clarity ${to10(r.m.clarity, 35)} · Focus ${to10(r.m.precision, 120)} · Colour ${to10(r.m.saturation, 60)}`, el("br"),
+        `Sharpness ${r.sharp} · Motion blur ${r.m.smear ? "Fail (" + r.m.smear_dir + ")" : "Pass"}`));
+    t.onclick = () => { picked.has(i) ? picked.delete(i) : picked.add(i); t.classList.toggle("picked"); refresh(); };
+    t.ondblclick = () => openViewer(results, i);
+    grid.append(t); return t;
+  });
+  const refresh = () => selLabel.textContent = picked.size ? `${picked.size} selected` : "";
+  const saveSel = el("button", { onclick: () => zipAndSave(file, [...picked].sort((a, b) => a - b).map(i => results[i])) }, "💾 Save selected");
+  box.append(el("div", { class: "row" },
+    el("button", { onclick: () => { tiles.forEach((t, i) => { picked.add(i); t.classList.add("picked"); }); refresh(); } }, "Select all"),
+    el("button", { onclick: () => { picked.clear(); tiles.forEach(t => t.classList.remove("picked")); refresh(); } }, "Clear selection"),
+    selLabel), grid,
+    el("div", { class: "row" }, el("button", { class: "main", style: "width:auto", onclick: () => zipAndSave(file, results) }, "💾 Save all (zip)"), saveSel));
+  $("reports").prepend(box);
+}
+
+// ---- tiny zip writer (photos are already compressed, so they are stored as they are) ----
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function makeZip(entries) {
+  const parts = [], central = []; let off = 0;
+  for (const { name, blob } of entries) {
+    const data = new Uint8Array(await blob.arrayBuffer()), nm = new TextEncoder().encode(name), crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true);
+    h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
+    parts.push(h, nm, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint32(16, crc, true);
+    c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    central.push(c, nm);
+    off += 30 + nm.length + data.length;
+  }
+  const size = central.reduce((s, p) => s + p.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+async function zipAndSave(file, list) {
+  if (!list.length) return;
+  if (list.length === 1) return download(list[0].full, `${base(file.name)}_frame_${String(list[0].rank).padStart(3, "0")}.jpg`);
+  const zip = await makeZip(list.map(r => ({ name: `frame_${String(r.rank).padStart(3, "0")}.jpg`, blob: r.full })));
+  download(zip, `${base(file.name)}_frames.zip`);
+}
+function download(blob, name) {
+  const a = el("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---- run ----
+$("start").onclick = async () => {
+  running = true; stopping = false;
+  $("start").disabled = true; $("stop").disabled = false;
+  const list = [...files];
+  for (let i = 0; i < list.length; i++) {
+    try { report(list[i], i + 1, list.length, await analyze(list[i], i + 1, list.length)); }
+    catch (e) {
+      if (e.message === "stop") { progress(0, "Stopped. Nothing was lost; pick videos again to restart."); break; }
+      $("reports").prepend(el("section", { class: "panel" }, el("p", { class: "big warn" }, list[i].name), el("p", { class: "muted" }, e.message)));
+    }
+  }
+  if (!stopping) progress(1, "Analysis finished. Your reports are below.");
+  running = false; $("stop").disabled = true; $("start").disabled = !files.length;
+};
+$("stop").onclick = () => { stopping = true; $("stop").disabled = true; };
+</script>
+</body>
+</html>
