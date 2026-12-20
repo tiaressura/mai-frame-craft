@@ -1,0 +1,24 @@
+# Local environments and installed packages
+venv/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+
+# Build output
+build/
+dist/
+release/
+target/
+*.exe
+
+# Personal data, recordings, logs, local settings
+temp/
+exports/
+*.log
+*.wav
+*.mov
+*.MOV
+*.mp4
+settings.json
+config.json
