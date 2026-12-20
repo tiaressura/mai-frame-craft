@@ -4,6 +4,8 @@
 >
 > **Built with:** Python, OpenCV, PyQt6, PyAV · **Runs on:** Windows 10/11
 
+![Screenshot of the app](screenshots/app.png)
+
 ## What it does
 
 - Open one or more videos and choose how many photos you want ("20 photos" or "More photos").
